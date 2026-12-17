@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xác thực đăng nhập Bot FO4</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 520px;
+      margin: 24px auto;
+      padding: 16px;
+      background: #0f172a;
+      color: #e2e8f0;
+      line-height: 1.5;
+    }
+    .card {
+      background: #1e293b;
+      padding: 20px;
+      border-radius: 12px;
+      border: 1px solid #334155;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+    }
+    h3 { margin: 0 0 8px 0; font-size: 18px; color: #f8fafc; }
+    .hint { font-size: 13px; color: #94a3b8; margin-bottom: 14px; }
+    label { display: block; margin-top: 12px; font-size: 14px; color: #cbd5e1; font-weight: 500; }
+    input, textarea, button {
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    input, textarea {
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      outline: none;
+    }
+    input:focus, textarea:focus { border-color: #38bdf8; }
+    textarea { min-height: 115px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 14px;
+      transition: background 0.15s;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-secondary {
+      background: transparent;
+      border: 1px solid #475569;
+      color: #cbd5e1;
+      margin-top: 8px;
+    }
+    .btn-secondary:hover { background: #334155; }
+    .hidden { display: none; }
+    #status {
+      margin-top: 14px;
+      font-size: 13px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.1);
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      display: none;
+    }
+    #status.error {
+      background: rgba(248, 113, 113, 0.1);
+      color: #f87171;
+      border-color: rgba(248, 113, 113, 0.3);
+    }
+    #status.success {
+      background: rgba(74, 222, 128, 0.1);
+      color: #4ade80;
+      border-color: rgba(74, 222, 128, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h3>Xác thực phiên đăng nhập</h3>
+    <div class="hint">
+      Dán mã <b>code</b>, URL <code>gop100072://auth/?code=...</code>, hoặc lệnh <b>cURL (bash)</b> lấy từ trình duyệt để nhận OTP xác thực qua Telegram.
+    </div>
+
+    <div id="step1">
+      <label for="tgUserId">Telegram User ID</label>
+      <input id="tgUserId" type="text" inputmode="numeric" placeholder="Tự điền khi mở từ nút trên bot" />
+
+      <label for="rawInput">Mã code / URL redirect / cURL (bash)</label>
+      <textarea id="rawInput" placeholder="gop100072://auth/?code=... hoặc curl 'https://...'"></textarea>
+
+      <button id="btnRequestOtp">Xin mã OTP qua Telegram</button>
+    </div>
+
+    <div id="step2" class="hidden">
+      <label for="otpInput">Nhập mã OTP 6 số (đã gửi về Telegram)</label>
+      <input id="otpInput" type="text" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" />
+
+      <button id="btnVerify">Xác nhận OTP &amp; Gửi về Bot</button>
+      <button id="btnBack" class="btn-secondary" type="button">Quay lại nhập mã khác</button>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const WORKER_URL = 'https://fo4-otp-bridge.2124801030112.workers.dev';
+    let sessionId = null;
+
+    // Tự động nhận Telegram User ID từ URL ?uid= hoặc lưu sẵn trong localStorage
+    const params = new URLSearchParams(window.location.search);
+    const tgIdFromUrl = params.get('uid');
+    const savedId = localStorage.getItem('tgUserId');
+    const tgInput = document.getElementById('tgUserId');
+    const autoId = tgIdFromUrl || savedId || '';
+
+    if (autoId) {
+      tgInput.value = autoId;
+      localStorage.setItem('tgUserId', autoId);
+    }
+    tgInput.addEventListener('change', () => {
+      const val = tgInput.value.trim();
+      if (val) localStorage.setItem('tgUserId', val);
+    });
+
+    const step1 = document.getElementById('step1');
+    const step2 = document.getElementById('step2');
+    const btnRequestOtp = document.getElementById('btnRequestOtp');
+    const btnVerify = document.getElementById('btnVerify');
+    const btnBack = document.getElementById('btnBack');
+    const statusEl = document.getElementById('status');
+
+    function setStatus(msg, type = 'info') {
+      statusEl.textContent = msg;
+      statusEl.className = '';
+      if (type === 'error') statusEl.classList.add('error');
+      if (type === 'success') statusEl.classList.add('success');
+      statusEl.style.display = 'block';
+    }
+
+    btnRequestOtp.onclick = async () => {
+      const telegramUserId = tgInput.value.trim();
+      const raw = document.getElementById('rawInput').value.trim();
+
+      if (!/^\d{5,15}$/.test(telegramUserId)) {
+        return setStatus('Telegram User ID không hợp lệ (chỉ gồm số).', 'error');
+      }
+      if (!raw) {
+        return setStatus('Vui lòng dán code, URL redirect hoặc cURL (bash).', 'error');
+      }
+
+      localStorage.setItem('tgUserId', telegramUserId);
+      btnRequestOtp.disabled = true;
+      setStatus('Đang kiểm tra và gửi OTP về Telegram...');
+
+      try {
+        const res = await fetch(`${WORKER_URL}/api/request-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ telegramUserId, raw }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          btnRequestOtp.disabled = false;
+          return setStatus('Lỗi: ' + (data.error || 'Không gửi được OTP'), 'error');
+        }
+
+        sessionId = data.sessionId;
+        step1.classList.add('hidden');
+        step2.classList.remove('hidden');
+        document.getElementById('otpInput').value = '';
+        document.getElementById('otpInput').focus();
+        setStatus('Đã gửi OTP 6 số về Telegram (hết hạn sau 3 phút).', 'success');
+      } catch (e) {
+        btnRequestOtp.disabled = false;
+        setStatus('Lỗi kết nối tới Worker: ' + e.message, 'error');
+      }
+    };
+
+    btnVerify.onclick = async () => {
+      const otp = document.getElementById('otpInput').value.trim();
+      if (!/^\d{6}$/.test(otp)) {
+        return setStatus('Vui lòng nhập đủ 6 chữ số OTP.', 'error');
+      }
+
+      btnVerify.disabled = true;
+      setStatus('Đang xác thực OTP và chuyển mã về bot...');
+
+      try {
+        const res = await fetch(`${WORKER_URL}/api/verify-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, otp }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          btnVerify.disabled = false;
+          return setStatus('Lỗi: ' + (data.error || 'OTP không đúng'), 'error');
+        }
+
+        setStatus('Thành công! Đã gửi mã về bot, vui lòng quay lại Telegram nhập MK2.', 'success');
+      } catch (e) {
+        btnVerify.disabled = false;
+        setStatus('Lỗi kết nối tới Worker: ' + e.message, 'error');
+      }
+    };
+
+    btnBack.onclick = () => {
+      sessionId = null;
+      step2.classList.add('hidden');
+      step1.classList.remove('hidden');
+      btnRequestOtp.disabled = false;
+      btnVerify.disabled = false;
+      statusEl.style.display = 'none';
+    };
+  </script>
+</body>
+</html>
