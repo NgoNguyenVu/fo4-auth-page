@@ -85,15 +85,15 @@
   <div class="card">
     <h3>Xác thực phiên đăng nhập</h3>
     <div class="hint">
-      Dán mã <b>code</b>, URL <code>gop100072://auth/?code=...</code>, hoặc lệnh <b>cURL (bash)</b> lấy từ trình duyệt để nhận OTP xác thực qua Telegram.
+      Đăng nhập <code>account.garena.com</code>, copy lệnh <b>cURL (bash)</b> của request <code>api/account/init</code> (hoặc dán thẳng <code>sso_key</code> 64 ký tự) để nhận OTP xác thực qua Telegram.
     </div>
 
     <div id="step1">
       <label for="tgUserId">Telegram User ID</label>
       <input id="tgUserId" type="text" inputmode="numeric" placeholder="Tự điền khi mở từ nút trên bot" />
 
-      <label for="rawInput">Mã code / URL redirect / cURL (bash)</label>
-      <textarea id="rawInput" placeholder="gop100072://auth/?code=... hoặc curl 'https://...'"></textarea>
+      <label for="rawInput">cURL (bash) từ account.garena.com/api/account/init (hoặc sso_key)</label>
+      <textarea id="rawInput" placeholder="curl --url 'https://account.garena.com/api/account/init' ... -b '... sso_key=...'"></textarea>
 
       <button id="btnRequestOtp">Xin mã OTP qua Telegram</button>
     </div>
@@ -152,12 +152,12 @@
         return setStatus('Telegram User ID không hợp lệ (chỉ gồm số).', 'error');
       }
       if (!raw) {
-        return setStatus('Vui lòng dán code, URL redirect hoặc cURL (bash).', 'error');
+        return setStatus('Vui lòng dán cURL (bash) từ account.garena.com/api/account/init hoặc sso_key.', 'error');
       }
 
       localStorage.setItem('tgUserId', telegramUserId);
       btnRequestOtp.disabled = true;
-      setStatus('Đang kiểm tra và gửi OTP về Telegram...');
+      setStatus('Đang kiểm tra sso_key và gửi OTP về Telegram...');
 
       try {
         const res = await fetch(`${WORKER_URL}/api/request-otp`, {
@@ -190,7 +190,7 @@
       }
 
       btnVerify.disabled = true;
-      setStatus('Đang xác thực OTP và chuyển mã về bot...');
+      setStatus('Đang xác thực OTP và chuyển phiên về bot...');
 
       try {
         const res = await fetch(`${WORKER_URL}/api/verify-otp`, {
@@ -204,7 +204,7 @@
           return setStatus('Lỗi: ' + (data.error || 'OTP không đúng'), 'error');
         }
 
-        setStatus('Thành công! Đã gửi mã về bot, vui lòng quay lại Telegram nhập MK2.', 'success');
+        setStatus('Thành công! Đã gửi phiên đăng nhập về bot, vui lòng quay lại Telegram nhập MK2.', 'success');
       } catch (e) {
         btnVerify.disabled = false;
         setStatus('Lỗi kết nối tới Worker: ' + e.message, 'error');
